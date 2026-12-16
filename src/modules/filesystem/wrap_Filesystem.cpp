@@ -41,6 +41,7 @@
 #include <string>
 #include <sstream>
 #include <algorithm>
+#include <cstring>
 
 namespace love
 {
@@ -48,6 +49,27 @@ namespace filesystem
 {
 
 #define instance() (Module::getInstance<Filesystem>(Module::M_FILESYSTEM))
+
+// H2D archives store the original .lua source here alongside LuaJIT bytecode.
+// Bytecode is architecture-specific, so other platforms recompile this copy.
+static const char H2D_SOURCE_PREFIX[] = ".h2dsrc/";
+
+static bool isH2DSourcePath(const std::string &filename)
+{
+	return filename.compare(0, sizeof(H2D_SOURCE_PREFIX) - 1, H2D_SOURCE_PREFIX) == 0;
+}
+
+static bool isLuaBytecode(Data *data)
+{
+	if (data == nullptr || data->getSize() < 4)
+		return false;
+
+	const uint8 *bytes = (const uint8 *) data->getData();
+
+	// LuaJIT uses ESC 'L' 'J'; standard Lua 5.1 uses ESC 'L' 'u' 'a'.
+	return bytes[0] == 0x1B && bytes[1] == 'L'
+		&& ((bytes[2] == 'J') || (bytes[2] == 'u' && bytes[3] == 'a'));
+}
 
 int w_init(lua_State *L)
 {
@@ -746,15 +768,16 @@ int w_lines(lua_State *L)
 int w_load(lua_State *L)
 {
 	std::string filename = std::string(luaL_checkstring(L, 1));
+	std::string chunkname = "@" + filename;
 
 	Filesystem::LoadMode loadMode = Filesystem::LOADMODE_ANY;
 
 	if (!lua_isnoneornil(L, 2))
 	{
-		const char *mode = luaL_checkstring(L, 2);
+		const char *modestr = luaL_checkstring(L, 2);
 
-		if (!Filesystem::getConstant(mode, loadMode))
-			return luax_enumerror(L, "load mode", Filesystem::getConstants(loadMode), mode);
+		if (!Filesystem::getConstant(modestr, loadMode))
+			return luax_enumerror(L, "load mode", Filesystem::getConstants(loadMode), modestr);
 	}
 
 	Data *data = nullptr;
@@ -770,14 +793,14 @@ int w_load(lua_State *L)
 	int status;
 
 #if (LUA_VERSION_NUM > 501) || defined(LUA_JITLIBNAME)
-	// LuaJIT support this Lua 5.2 function.
+	// LuaJIT supports this Lua 5.2 function.
 	const char *mode;
 	Filesystem::getConstant(loadMode, mode);
 
-	status = luaL_loadbufferx(L, (const char *)data->getData(), data->getSize(), ("@" + filename).c_str(), mode);
+	status = luaL_loadbufferx(L, (const char *) data->getData(), data->getSize(), chunkname.c_str(), mode);
 #else
 	if (loadMode == Filesystem::LOADMODE_ANY)
-		status = luaL_loadbuffer(L, (const char *)data->getData(), data->getSize(), ("@" + filename).c_str());
+		status = luaL_loadbuffer(L, (const char *) data->getData(), data->getSize(), chunkname.c_str());
 	else
 	{
 		// Unsupported
@@ -785,6 +808,36 @@ int w_load(lua_State *L)
 		return luaL_error(L, "only \"bt\" is supported on this Lua interpreter\n");
 	}
 #endif
+
+	// LuaJIT bytecode is architecture-specific. If loading it failed, try the
+	// original source stored in the H2D archive and let this runtime compile it.
+	if (status != 0 && isLuaBytecode(data) && !isH2DSourcePath(filename))
+	{
+		std::string fallbackname = std::string(H2D_SOURCE_PREFIX) + filename;
+		Data *srcdata = nullptr;
+
+		try
+		{
+			srcdata = instance()->read(fallbackname.c_str());
+		}
+		catch (love::Exception &)
+		{
+		}
+
+		if (srcdata != nullptr)
+		{
+			lua_pop(L, 1); // Remove the bytecode load error.
+
+#if (LUA_VERSION_NUM > 501) || defined(LUA_JITLIBNAME)
+			status = luaL_loadbufferx(L, (const char *) srcdata->getData(), srcdata->getSize(),
+			                          chunkname.c_str(), "t");
+#else
+			status = luaL_loadbuffer(L, (const char *) srcdata->getData(), srcdata->getSize(),
+			                        chunkname.c_str());
+#endif
+			srcdata->release();
+		}
+	}
 
 	data->release();
 

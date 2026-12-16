@@ -112,6 +112,10 @@ private:
 
 	bool mountCommonPathInternal(CommonPath path, const char *mountpoint, MountPermissions permissions, bool appendToPath, bool createDir);
 
+	bool mountH2DZipMemory(const std::vector<uint8> &zipData, const char *archiveName,
+	                       const char *mountpoint, bool appendToPath);
+	bool mountH2DArchiveFile(const std::string &path, const char *mountpoint, bool appendToPath);
+
 	// Contains the current working directory (UTF8).
 	std::string cwd;
 

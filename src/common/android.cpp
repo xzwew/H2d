@@ -809,12 +809,16 @@ bool checkFusedGame(void **physfsIO_Out)
 		return true;
 	}
 
-	// If there's no main.lua inside assets/ try game.love
-	asset = AAssetManager_open(assetManager, "game.love", AASSET_MODE_RANDOM);
-	if (asset)
+	// If there's no main.lua inside assets/ try the fused game archives.
+	const char *archiveNames[] = {"game.love", "game.hrchive", "game.h2d"};
+	for (const char *archiveName : archiveNames)
 	{
-		io = aasset::AssetInfo::fromAAsset(assetManager, "game.love", asset);
-		return true;
+		asset = AAssetManager_open(assetManager, archiveName, AASSET_MODE_RANDOM);
+		if (asset)
+		{
+			io = aasset::AssetInfo::fromAAsset(assetManager, archiveName, asset);
+			return true;
+		}
 	}
 
 	// Not found

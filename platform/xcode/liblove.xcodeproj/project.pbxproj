@@ -656,6 +656,8 @@
 		FA1583E21E196180005E603B /* wrap_Shader.cpp in Sources */ = {isa = PBXBuildFile; fileRef = FA1BA0B51E17043400AA2803 /* wrap_Shader.cpp */; };
 		FA15DFAC1F9B8C850042AB22 /* StringMap.cpp in Sources */ = {isa = PBXBuildFile; fileRef = FA15DFAB1F9B8C850042AB22 /* StringMap.cpp */; };
 		FA15DFAD1F9B8CBA0042AB22 /* StringMap.cpp in Sources */ = {isa = PBXBuildFile; fileRef = FA15DFAB1F9B8C850042AB22 /* StringMap.cpp */; };
+		FA5A00010000000000000004 /* h2dpack.cpp in Sources */ = {isa = PBXBuildFile; fileRef = FA5A00010000000000000003 /* h2dpack.cpp */; };
+		FA5A00010000000000000005 /* h2dpack.cpp in Sources */ = {isa = PBXBuildFile; fileRef = FA5A00010000000000000003 /* h2dpack.cpp */; };
 		FA15DFAE1F9B8D360042AB22 /* lutf8lib.c in Sources */ = {isa = PBXBuildFile; fileRef = FAAA3FD61F64B3AD00F89E99 /* lutf8lib.c */; };
 		FA15DFAF1F9B8D390042AB22 /* lstrlib.c in Sources */ = {isa = PBXBuildFile; fileRef = FAAA3FD41F64B3AD00F89E99 /* lstrlib.c */; };
 		FA15DFB01F9B8D6A0042AB22 /* wrap_Data.cpp in Sources */ = {isa = PBXBuildFile; fileRef = FA6A2B651F5F7B6B0074C308 /* wrap_Data.cpp */; };
@@ -1839,6 +1841,9 @@
 		FA1557C11CE90BD200AFF582 /* EXRHandler.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = EXRHandler.cpp; sourceTree = "<group>"; };
 		FA1557C21CE90BD200AFF582 /* EXRHandler.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = EXRHandler.h; sourceTree = "<group>"; };
 		FA15DFAB1F9B8C850042AB22 /* StringMap.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = StringMap.cpp; sourceTree = "<group>"; };
+		FA5A00010000000000000001 /* h2darchive.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = h2darchive.h; sourceTree = "<group>"; };
+		FA5A00010000000000000002 /* h2dpack.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = h2dpack.h; sourceTree = "<group>"; };
+		FA5A00010000000000000003 /* h2dpack.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = h2dpack.cpp; sourceTree = "<group>"; };
 		FA18CEC323D3AE6700263725 /* wrap_Buffer.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = wrap_Buffer.cpp; sourceTree = "<group>"; };
 		FA18CEC423D3AE6700263725 /* wrap_Buffer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = wrap_Buffer.h; sourceTree = "<group>"; };
 		FA18CECD23DBC6E000263725 /* Shader.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Shader.h; sourceTree = "<group>"; };
@@ -2472,6 +2477,9 @@
 				FA0B78FD1A958E3B000E1D17 /* EnumMap.h */,
 				FA0B78FE1A958E3B000E1D17 /* Exception.cpp */,
 				FA0B78FF1A958E3B000E1D17 /* Exception.h */,
+				FA5A00010000000000000001 /* h2darchive.h */,
+				FA5A00010000000000000003 /* h2dpack.cpp */,
+				FA5A00010000000000000002 /* h2dpack.h */,
 				FA0A3A5E23366CE9001C269E /* floattypes.cpp */,
 				FA0A3A5D23366CE9001C269E /* floattypes.h */,
 				FA0B79001A958E3B000E1D17 /* int.h */,
@@ -5086,6 +5094,7 @@
 				FA9D8DE11DEF843D002CD881 /* Image.cpp in Sources */,
 				FAC8E54723AC832A007B07C8 /* NativeFile.cpp in Sources */,
 				FA15DFAD1F9B8CBA0042AB22 /* StringMap.cpp in Sources */,
+				FA5A00010000000000000004 /* h2dpack.cpp in Sources */,
 				FACA02F81F5E39760084B28F /* CompressedData.cpp in Sources */,
 				FA0B7ADA1A958EA3000E1D17 /* glad.cpp in Sources */,
 				FAF140541E20934C00F898D2 /* CodeGen.cpp in Sources */,
@@ -5174,6 +5183,7 @@
 				FAC7CD911FE35E95006A60C7 /* physfs_archiver_grp.c in Sources */,
 				FA27B39D1B498151008A9DCE /* Video.cpp in Sources */,
 				FA15DFAC1F9B8C850042AB22 /* StringMap.cpp in Sources */,
+				FA5A00010000000000000005 /* h2dpack.cpp in Sources */,
 				FABDA9AF2552448300B5C523 /* b2_mouse_joint.cpp in Sources */,
 				FA4F2BAC1DE1E37000CA37D7 /* RecordingDevice.cpp in Sources */,
 				FA0B7E691A95902C000E1D17 /* wrap_PulleyJoint.cpp in Sources */,

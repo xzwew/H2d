@@ -256,6 +256,9 @@ add_library(love_common STATIC
 	src/common/EnumMap.h
 	src/common/Exception.cpp
 	src/common/Exception.h
+	src/common/h2darchive.h
+	src/common/h2dpack.cpp
+	src/common/h2dpack.h
 	src/common/floattypes.cpp
 	src/common/floattypes.h
 	src/common/int.h

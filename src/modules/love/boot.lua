@@ -161,6 +161,7 @@ https://love2d.org
 usage:
     love --version                  prints LOVE version and quits
     love --help                     prints this message and quits
+    love --pack-hrchive in out      compiles .lua files and packs it into an H2D archive
     love path/to/gamedir            runs the game from the given directory which contains a main.lua file
     love path/to/packagedgame.love  runs the packaged game from the provided .love file
     love path/to/file.lua           runs the game from the given .lua file

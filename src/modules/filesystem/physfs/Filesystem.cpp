@@ -21,12 +21,16 @@
 #include <iostream>
 #include <sstream>
 #include <algorithm>
+#include <functional>
+#include <limits>
 
 #include "common/utf8.h"
 #include "common/b64.h"
+#include "common/h2darchive.h"
 
 #include "Filesystem.h"
 #include "File.h"
+#include "FileData.h"
 #include "PhysfsIo.h"
 
 // PhysFS
@@ -86,6 +90,48 @@ static std::string normalize(const std::string &input)
 	}
 
 	return out.str();
+}
+
+static bool readPhysfsIoAll(PHYSFS_Io *io, std::vector<uint8> &out)
+{
+	if (!io || !io->seek(io, 0))
+		return false;
+
+	PHYSFS_sint64 size = io->length(io);
+	if (size < 0 || (uint64) size > (uint64) std::numeric_limits<size_t>::max())
+		return false;
+
+	out.resize((size_t) size);
+	if (size == 0)
+		return true;
+
+	uint64 offset = 0;
+	while (offset < (uint64) size)
+	{
+		PHYSFS_sint64 read = io->read(io, &out[(size_t) offset], (PHYSFS_uint64) ((uint64) size - offset));
+		if (read <= 0)
+			return false;
+		offset += (uint64) read;
+	}
+
+	return true;
+}
+
+static std::string h2dMemoryArchiveName(const std::string &path)
+{
+	// Memory mounts need a PhysFS-visible archive name ending in .ZIP so the
+	// ZIP archiver claims the decoded payload. The hash keeps repeated mounts
+	// of the same file deterministic.
+	return "H2D" + std::to_string(std::hash<std::string>{}(path)) + ".ZIP";
+}
+
+static bool isH2DZipPayload(const std::vector<uint8> &zip)
+{
+	if (zip.size() < 4)
+		return false;
+
+	uint32 signature = h2darchive::getLE32(zip.data());
+	return signature == 0x04034B50 || signature == 0x06054B50;
 }
 
 static const Filesystem::CommonPath appCommonPaths[] =
@@ -176,6 +222,131 @@ bool Filesystem::isFused() const
 	if (!fusedSet)
 		return false;
 	return fused;
+}
+
+bool Filesystem::mountH2DZipMemory(const std::vector<uint8> &zipData, const char *archiveName,
+                                   const char *mountpoint, bool appendToPath)
+{
+	if (zipData.empty() || !archiveName || isMounted(archiveName) || !isH2DZipPayload(zipData))
+		return false;
+
+	StrongRef<Data> data(new FileData(zipData.size(), archiveName), Acquire::NORETAIN);
+	std::memcpy(data->getData(), zipData.data(), zipData.size());
+
+	if (!PHYSFS_mountMemory(data->getData(), (PHYSFS_uint64) data->getSize(), nullptr,
+	                        archiveName, mountpoint, appendToPath ? 1 : 0))
+		return false;
+
+	mountedData[archiveName] = data;
+	return true;
+}
+
+bool Filesystem::mountH2DArchiveFile(const std::string &path, const char *mountpoint, bool appendToPath)
+{
+	try
+	{
+		NativeFile file(path, File::MODE_READ);
+		int64 filesize = file.getSize();
+		if (filesize < (int64) (h2darchive::HEADER_SIZE + h2darchive::TRAILER_SIZE))
+			return false;
+
+		std::string archiveName = h2dMemoryArchiveName(path);
+		if (isMounted(archiveName))
+			return false;
+
+		auto readAt = [&](int64 offset, uint8 *dst, int64 size) -> bool
+		{
+			return file.seek(offset, Stream::SEEKORIGIN_BEGIN)
+				&& file.read(dst, size) == size;
+		};
+
+		auto tryOffset = [&](int64 offset) -> bool
+		{
+			if (offset < 0 || (uint64) offset + h2darchive::HEADER_SIZE > (uint64) filesize)
+				return false;
+
+			uint8 header[h2darchive::HEADER_SIZE];
+			if (!readAt(offset, header, h2darchive::HEADER_SIZE))
+				return false;
+
+			uint64 payloadSize = 0;
+			uint32 key = 0;
+			uint32 flags = 0;
+			if (!h2darchive::readHeader(header, sizeof(header), payloadSize, key, flags))
+				return false;
+
+			uint64 available = (uint64) filesize - (uint64) offset - h2darchive::HEADER_SIZE;
+			if (payloadSize > available || payloadSize > (uint64) std::numeric_limits<size_t>::max())
+				return false;
+
+			std::vector<uint8> payload((size_t) payloadSize);
+			if (payloadSize > 0 && !readAt(offset + h2darchive::HEADER_SIZE,
+			                               payload.data(), (int64) payloadSize))
+				return false;
+
+			std::vector<uint8> zip;
+			if (!h2darchive::decodePayload(payload.data(), payloadSize, key, zip))
+				return false;
+
+			return mountH2DZipMemory(zip, archiveName.c_str(), mountpoint, appendToPath);
+		};
+
+		// Standalone H2D archive: header is at byte 0.
+		if (tryOffset(0))
+			return true;
+
+		// Fused executable: the archive was appended to the executable, so its
+		// trailer is at the end of the file.
+		uint8 trailer[h2darchive::TRAILER_SIZE];
+		if (readAt(filesize - (int64) h2darchive::TRAILER_SIZE, trailer,
+		           (int64) h2darchive::TRAILER_SIZE))
+		{
+			uint64 containerSize = 0;
+			if (h2darchive::readTrailer(trailer, sizeof(trailer), containerSize)
+				&& containerSize <= (uint64) filesize)
+			{
+				int64 offset = (int64) ((uint64) filesize - containerSize);
+				if (offset > 0 && tryOffset(offset))
+					return true;
+			}
+		}
+
+		// Signed executables can have data after the archive. Fall back to a
+		// bounded backwards scan for the header magic.
+		size_t window = (size_t) std::min<int64>(filesize, (int64) h2darchive::SEARCH_WINDOW);
+		int64 end = filesize;
+		while (end > 0)
+		{
+			int64 start = std::max<int64>(0, end - (int64) window);
+			int64 readStart = std::max<int64>(0, start - (int64) (sizeof(h2darchive::MAGIC) - 1));
+			size_t len = (size_t) (end - readStart);
+
+			std::vector<uint8> buffer(len);
+			if (!readAt(readStart, buffer.data(), (int64) len))
+				return false;
+
+			for (int64 pos = (int64) len - (int64) sizeof(h2darchive::MAGIC); pos >= 0; pos--)
+			{
+				if (std::memcmp(&buffer[(size_t) pos], h2darchive::MAGIC,
+				                sizeof(h2darchive::MAGIC)) != 0)
+					continue;
+
+				int64 candidate = readStart + pos;
+				if (candidate != 0 && tryOffset(candidate))
+					return true;
+			}
+
+			if (start == 0)
+				break;
+			end = start;
+		}
+
+		return false;
+	}
+	catch (const love::Exception &)
+	{
+		return false;
+	}
 }
 
 bool Filesystem::setIdentity(const char *ident, bool appendToPath)
@@ -278,6 +449,24 @@ bool Filesystem::setSource(const char *source)
 	{
 		if (gameLoveIO)
 		{
+			std::vector<uint8> raw;
+			std::vector<uint8> zip;
+			if (readPhysfsIoAll(gameLoveIO, raw) && h2darchive::decode(raw.data(), raw.size(), zip))
+			{
+				gameLoveIO->destroy(gameLoveIO);
+				std::string archiveName = h2dMemoryArchiveName(new_search_path);
+				if (mountH2DZipMemory(zip, archiveName.c_str(), nullptr, 0))
+				{
+					gameSource = new_search_path;
+					return true;
+				}
+				return false;
+			}
+
+			// readPhysfsIoAll left the IO at EOF. Rewind before the normal
+			// archive archiver tries to mount it.
+			gameLoveIO->seek(gameLoveIO, 0);
+
 			if (PHYSFS_mountIo(gameLoveIO, ".zip", nullptr, 0)) {
 				gameSource = new_search_path;
 				return true;
@@ -304,6 +493,22 @@ bool Filesystem::setSource(const char *source)
 		// Is this content:// URIs?
 		auto io = (PHYSFS_Io *) love::android::getIOFromContentProtocol(source);
 
+		std::vector<uint8> raw;
+		std::vector<uint8> zip;
+		if (readPhysfsIoAll(io, raw) && h2darchive::decode(raw.data(), raw.size(), zip))
+		{
+			io->destroy(io);
+			std::string archiveName = h2dMemoryArchiveName(source);
+			if (mountH2DZipMemory(zip, archiveName.c_str(), nullptr, 0))
+			{
+				gameSource = source;
+				return true;
+			}
+			return false;
+		}
+
+		io->seek(io, 0);
+
 		if (PHYSFS_mountIo(io, "LOVE.FD", nullptr, 0))
 		{
 			gameSource = source;
@@ -318,6 +523,13 @@ bool Filesystem::setSource(const char *source)
 
 	if (isMounted(new_search_path))
 		return false;
+
+	// Standalone .hrchive files and fused executables with an appended H2D archive.
+	if (mountH2DArchiveFile(new_search_path, nullptr, 1))
+	{
+		gameSource = new_search_path;
+		return true;
+	}
 
 	// Add the directory.
 	if (!PHYSFS_mount(new_search_path.c_str(), nullptr, 1))
@@ -440,12 +652,27 @@ bool Filesystem::mountFullPath(const char *archive, const char *mountpoint, Moun
 		if (!io)
 			return false;
 
+		std::vector<uint8> raw;
+		std::vector<uint8> zip;
+		if (readPhysfsIoAll(io, raw) && h2darchive::decode(raw.data(), raw.size(), zip))
+		{
+			io->destroy(io);
+			std::string archiveName = h2dMemoryArchiveName(canonarchive);
+			return mountH2DZipMemory(zip, archiveName.c_str(), mountpoint, appendToPath);
+		}
+
+		io->seek(io, 0);
+
 		if (PHYSFS_mountIo(io, canonarchive.c_str(), mountpoint, appendToPath))
 			return true;
 
 		io->destroy(io);
 	}
 #endif
+
+	if (permissions == MOUNT_PERMISSIONS_READ
+		&& mountH2DArchiveFile(canonarchive, mountpoint, appendToPath))
+		return true;
 
 	if (permissions == MOUNT_PERMISSIONS_READWRITE)
 		return PHYSFS_mountRW(canonarchive.c_str(), mountpoint, appendToPath) != 0;
@@ -520,6 +747,16 @@ bool Filesystem::unmount(const char *archive)
 
 	if (strlen(archive) == 0 || strstr(archive, "..") || strcmp(archive, "/") == 0)
 		return false;
+
+	// H2D archives are decoded and mounted in memory under a generated .ZIP
+	// name. Map the original path back to that name so unmount works too.
+	std::string h2dName = h2dMemoryArchiveName(canonicalizeRealPath(archive));
+	auto h2dit = mountedData.find(h2dName);
+	if (h2dit != mountedData.end() && PHYSFS_unmount(h2dName.c_str()) != 0)
+	{
+		mountedData.erase(h2dit);
+		return true;
+	}
 
 	const char *realDir = PHYSFS_getRealDir(archive);
 	if (!realDir)

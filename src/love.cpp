@@ -21,9 +21,12 @@
 #include "common/version.h"
 #include "common/runtime.h"
 #include "common/Variant.h"
+#include "common/h2dpack.h"
 #include "modules/love/love.h"
 
 #include <SDL3/SDL.h>
+
+#include <string>
 
 #ifdef LOVE_BUILD_EXE
 
@@ -159,6 +162,7 @@ static void print_usage()
         "usage:\n"
         "    love --version                  prints LOVE version and quits\n"
         "    love --help                     prints this message and quits\n"
+        "    love --pack-hrchive in out      compiles .lua files and packs it into an H2D archive\n"
         "    love path/to/gamedir            runs the game from the given directory which contains a main.lua file\n"
         "    love path/to/packagedgame.love  runs the packaged game from the provided .love file\n"
         "    love path/to/file.lua           runs the game from the given .lua file\n"
@@ -182,6 +186,33 @@ static DoneAction runlove(int argc, char **argv, int &retval, love::Variant &res
 	if (argc > 1 && strcmp(argv[1], "--help") == 0)
 	{
 		print_usage();
+		retval = 0;
+		return DONE_QUIT;
+	}
+
+	if (argc > 1 && strcmp(argv[1], "--pack-hrchive") == 0)
+	{
+#ifdef LOVE_LEGENDARY_CONSOLE_IO_HACK
+		const char *err = nullptr;
+		love_openConsole(err);
+#endif
+
+		if (argc != 4)
+		{
+			print_usage();
+			retval = 1;
+			return DONE_QUIT;
+		}
+
+		std::string packerror;
+		if (!love::h2dpack::packDirectory(argv[2], argv[3], packerror))
+		{
+			printf("Packing failed: %s\n", packerror.c_str());
+			retval = 1;
+			return DONE_QUIT;
+		}
+
+		printf("Packed '%s' into '%s'.\n", argv[2], argv[3]);
 		retval = 0;
 		return DONE_QUIT;
 	}

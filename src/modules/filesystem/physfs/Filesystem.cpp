@@ -21,6 +21,7 @@
 #include <iostream>
 #include <sstream>
 #include <algorithm>
+#include <cstring>
 #include <functional>
 #include <limits>
 
@@ -30,7 +31,7 @@
 
 #include "Filesystem.h"
 #include "File.h"
-#include "FileData.h"
+#include "filesystem/FileData.h"
 #include "PhysfsIo.h"
 
 // PhysFS

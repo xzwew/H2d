@@ -24,6 +24,9 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <vector>
+
+#include <SDL3/SDL_iostream.h>
 
 #include "common/utf8.h"
 #include "common/b64.h"
@@ -244,121 +247,139 @@ bool Filesystem::mountH2DZipMemory(const std::vector<uint8> &zipData, const char
 
 bool Filesystem::mountH2DArchiveFile(const std::string &path, const char *mountpoint, bool appendToPath)
 {
-	try
+	SDL_IOStream *io = SDL_IOFromFile(path.c_str(), "rb");
+	if (!io)
+		return false;
+
+	auto closeIo = [&]() { SDL_CloseIO(io); io = nullptr; };
+
+	Sint64 iosize = SDL_GetIOSize(io);
+	if (iosize < (Sint64) (h2darchive::HEADER_SIZE + h2darchive::TRAILER_SIZE))
 	{
-		NativeFile file(path, File::MODE_READ);
-		int64 filesize = file.getSize();
-		if (filesize < (int64) (h2darchive::HEADER_SIZE + h2darchive::TRAILER_SIZE))
+		closeIo();
+		return false;
+	}
+
+	const int64 filesize = (int64) iosize;
+	std::string archiveName = h2dMemoryArchiveName(path);
+	if (isMounted(archiveName))
+	{
+		closeIo();
+		return false;
+	}
+
+	auto readAt = [&](int64 offset, uint8 *dst, int64 size) -> bool
+	{
+		if (SDL_SeekIO(io, (Sint64) offset, SDL_IO_SEEK_SET) < 0)
 			return false;
 
-		std::string archiveName = h2dMemoryArchiveName(path);
-		if (isMounted(archiveName))
-			return false;
-
-		auto readAt = [&](int64 offset, uint8 *dst, int64 size) -> bool
+		int64 total = 0;
+		while (total < size)
 		{
-			if (!file.seek(offset, Stream::SEEKORIGIN_BEGIN))
+			size_t read = SDL_ReadIO(io, dst + total, (size_t) (size - total));
+			if (read == 0)
 				return false;
+			total += (int64) read;
+		}
 
-			int64 total = 0;
-			while (total < size)
+		return true;
+	};
+
+	auto tryOffset = [&](int64 offset) -> bool
+	{
+		if (offset < 0 || (uint64) offset + h2darchive::HEADER_SIZE > (uint64) filesize)
+			return false;
+
+		uint8 header[h2darchive::HEADER_SIZE];
+		if (!readAt(offset, header, h2darchive::HEADER_SIZE))
+			return false;
+
+		uint64 payloadSize = 0;
+		uint32 key = 0;
+		uint32 flags = 0;
+		if (!h2darchive::readHeader(header, sizeof(header), payloadSize, key, flags))
+			return false;
+
+		uint64 available = (uint64) filesize - (uint64) offset - h2darchive::HEADER_SIZE;
+		if (payloadSize > available || payloadSize > (uint64) std::numeric_limits<size_t>::max())
+			return false;
+
+		std::vector<uint8> payload((size_t) payloadSize);
+		if (payloadSize > 0 && !readAt(offset + (int64) h2darchive::HEADER_SIZE,
+		                               payload.data(), (int64) payloadSize))
+			return false;
+
+		std::vector<uint8> zip;
+		if (!h2darchive::decodePayload(payload.data(), payloadSize, key, zip))
+			return false;
+
+		return mountH2DZipMemory(zip, archiveName.c_str(), mountpoint, appendToPath);
+	};
+
+	// Standalone H2D archive: header is at byte 0.
+	if (tryOffset(0))
+	{
+		closeIo();
+		return true;
+	}
+
+	// Fused executable: the archive was appended to the executable, so its
+	// trailer is at the end of the file.
+	uint8 trailer[h2darchive::TRAILER_SIZE];
+	if (readAt(filesize - (int64) h2darchive::TRAILER_SIZE, trailer,
+	           (int64) h2darchive::TRAILER_SIZE))
+	{
+		uint64 containerSize = 0;
+		if (h2darchive::readTrailer(trailer, sizeof(trailer), containerSize)
+			&& containerSize <= (uint64) filesize)
+		{
+			int64 offset = (int64) ((uint64) filesize - containerSize);
+			if (offset > 0 && tryOffset(offset))
 			{
-				int64 read = file.read(dst + total, size - total);
-				if (read <= 0)
-					return false;
-				total += read;
+				closeIo();
+				return true;
 			}
+		}
+	}
 
-			return true;
-		};
+	// Signed executables can have data after the archive. Fall back to a
+	// bounded backwards scan for the header magic.
+	size_t window = (size_t) std::min<int64>(filesize, (int64) h2darchive::SEARCH_WINDOW);
+	int64 end = filesize;
+	while (end > 0)
+	{
+		int64 start = std::max<int64>(0, end - (int64) window);
+		int64 readStart = std::max<int64>(0, start - (int64) (sizeof(h2darchive::MAGIC) - 1));
+		size_t len = (size_t) (end - readStart);
 
-		auto tryOffset = [&](int64 offset) -> bool
+		std::vector<uint8> buffer(len);
+		if (!readAt(readStart, buffer.data(), (int64) len))
 		{
-			if (offset < 0 || (uint64) offset + h2darchive::HEADER_SIZE > (uint64) filesize)
-				return false;
+			closeIo();
+			return false;
+		}
 
-			uint8 header[h2darchive::HEADER_SIZE];
-			if (!readAt(offset, header, h2darchive::HEADER_SIZE))
-				return false;
-
-			uint64 payloadSize = 0;
-			uint32 key = 0;
-			uint32 flags = 0;
-			if (!h2darchive::readHeader(header, sizeof(header), payloadSize, key, flags))
-				return false;
-
-			uint64 available = (uint64) filesize - (uint64) offset - h2darchive::HEADER_SIZE;
-			if (payloadSize > available || payloadSize > (uint64) std::numeric_limits<size_t>::max())
-				return false;
-
-			std::vector<uint8> payload((size_t) payloadSize);
-			if (payloadSize > 0 && !readAt(offset + h2darchive::HEADER_SIZE,
-			                               payload.data(), (int64) payloadSize))
-				return false;
-
-			std::vector<uint8> zip;
-			if (!h2darchive::decodePayload(payload.data(), payloadSize, key, zip))
-				return false;
-
-			return mountH2DZipMemory(zip, archiveName.c_str(), mountpoint, appendToPath);
-		};
-
-		// Standalone H2D archive: header is at byte 0.
-		if (tryOffset(0))
-			return true;
-
-		// Fused executable: the archive was appended to the executable, so its
-		// trailer is at the end of the file.
-		uint8 trailer[h2darchive::TRAILER_SIZE];
-		if (readAt(filesize - (int64) h2darchive::TRAILER_SIZE, trailer,
-		           (int64) h2darchive::TRAILER_SIZE))
+		for (int64 pos = (int64) len - (int64) sizeof(h2darchive::MAGIC); pos >= 0; pos--)
 		{
-			uint64 containerSize = 0;
-			if (h2darchive::readTrailer(trailer, sizeof(trailer), containerSize)
-				&& containerSize <= (uint64) filesize)
+			if (std::memcmp(&buffer[(size_t) pos], h2darchive::MAGIC,
+			                sizeof(h2darchive::MAGIC)) != 0)
+				continue;
+
+			int64 candidate = readStart + pos;
+			if (candidate != 0 && tryOffset(candidate))
 			{
-				int64 offset = (int64) ((uint64) filesize - containerSize);
-				if (offset > 0 && tryOffset(offset))
-					return true;
+				closeIo();
+				return true;
 			}
 		}
 
-		// Signed executables can have data after the archive. Fall back to a
-		// bounded backwards scan for the header magic.
-		size_t window = (size_t) std::min<int64>(filesize, (int64) h2darchive::SEARCH_WINDOW);
-		int64 end = filesize;
-		while (end > 0)
-		{
-			int64 start = std::max<int64>(0, end - (int64) window);
-			int64 readStart = std::max<int64>(0, start - (int64) (sizeof(h2darchive::MAGIC) - 1));
-			size_t len = (size_t) (end - readStart);
-
-			std::vector<uint8> buffer(len);
-			if (!readAt(readStart, buffer.data(), (int64) len))
-				return false;
-
-			for (int64 pos = (int64) len - (int64) sizeof(h2darchive::MAGIC); pos >= 0; pos--)
-			{
-				if (std::memcmp(&buffer[(size_t) pos], h2darchive::MAGIC,
-				                sizeof(h2darchive::MAGIC)) != 0)
-					continue;
-
-				int64 candidate = readStart + pos;
-				if (candidate != 0 && tryOffset(candidate))
-					return true;
-			}
-
-			if (start == 0)
-				break;
-			end = start;
-		}
-
-		return false;
+		if (start == 0)
+			break;
+		end = start;
 	}
-	catch (const love::Exception &)
-	{
-		return false;
-	}
+
+	closeIo();
+	return false;
 }
 
 bool Filesystem::setIdentity(const char *ident, bool appendToPath)

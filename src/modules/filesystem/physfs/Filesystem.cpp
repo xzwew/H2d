@@ -257,8 +257,19 @@ bool Filesystem::mountH2DArchiveFile(const std::string &path, const char *mountp
 
 		auto readAt = [&](int64 offset, uint8 *dst, int64 size) -> bool
 		{
-			return file.seek(offset, Stream::SEEKORIGIN_BEGIN)
-				&& file.read(dst, size) == size;
+			if (!file.seek(offset, Stream::SEEKORIGIN_BEGIN))
+				return false;
+
+			int64 total = 0;
+			while (total < size)
+			{
+				int64 read = file.read(dst + total, size - total);
+				if (read <= 0)
+					return false;
+				total += read;
+			}
+
+			return true;
 		};
 
 		auto tryOffset = [&](int64 offset) -> bool
